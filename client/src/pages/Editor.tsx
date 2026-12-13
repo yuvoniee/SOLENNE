@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { Canvas, FabricImage, Textbox, Rect, Circle, Triangle, Polygon, Path, PencilBrush, type FabricObject } from 'fabric';
 import { jsPDF } from 'jspdf';
 import { uid, useStore, type Page } from '../store';
-import { buildCalendar, themeFor, deriveTheme, recolorCalendar } from '../lib/calendar';
+import { buildCalendar, themeFor, deriveTheme, recolorCalendar, layoutGrid, gridGeometry, edges, DEFAULT_COLS, DEFAULT_ROWS } from '../lib/calendar';
 import { makeSticker } from '../lib/sticker';
 import { STICKER_PACK, svgUrl } from '../lib/stickers';
 
@@ -11,7 +11,7 @@ const BGS = ['#f3e9d6', '#d9c5a0', '#fffdf7', '#f7d9d9', '#dce8d5', '#d8e3f0', '
 const FONTS = ['Inter', 'Special Elite', 'Caveat', 'Playfair Display', 'serif', 'monospace'];
 const STICKERS = ['☕', '🧁', '🌸', '🦋', '🎀', '⭐', '💌', '🍓', '🌷', '🧸', '🍪', '☁️'];
 const COLORS = ['#5a3e2b', '#e7a0a0', '#c0392b', '#e0b84c', '#7aa874', '#5b7fa6', '#ffffff', '#000000'];
-const PROPS = ['name', 'selectable', 'evented'];
+const PROPS = ['name', 'selectable', 'evented', 'gridRow', 'gridCol'];
 
 const heart = 'M12 21s-7.5-4.6-9.5-9.2C1 8 3.4 4.5 7 4.5c2 0 3.7 1.1 5 3 1.3-1.9 3-3 5-3 3.6 0 6 3.5 4.5 7.3C19.500 16.400 12 21 12 21z';
 const star = (r: number) => Array.from({ length: 10 }, (_, i) => { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.45 : r; return { x: r + rr * Math.cos(a), y: r + rr * Math.sin(a) }; });
@@ -90,7 +90,7 @@ export default function Editor() {
     const c = cv.current!, pg = pagesRef.current[i]; hist.current.busy = true;
     c.clear();
     if (pg.json) await c.loadFromJSON(pg.json);
-    else if (first && project!.calendar) buildCalendar(project!.calendar.year, project!.calendar.month, project!.width, project!.height, themeFor(project!.calendar)).forEach(o => c.add(o));
+    else if (first && project!.calendar) buildCalendar(project!.calendar.year, project!.calendar.month, project!.width, project!.height, themeFor(project!.calendar), project!.calendar.colW, project!.calendar.rowH).forEach(o => c.add(o));
     c.backgroundColor = pg.bg; c.renderAll();
     hist.current = { stack: [JSON.stringify(snapshot())], i: 0, busy: false };
     setSel(null); rerender();
@@ -149,6 +149,28 @@ export default function Editor() {
     c.backgroundColor = paper; pagesRef.current[pageIdx].bg = paper; c.requestRenderAll();
     update(project!.id, { calendar: { ...project!.calendar!, theme: 'custom', paper, ink } }); rerender();
   };
+  // ---- resizable grid: drag the lines between columns / rows
+  const colW = project?.calendar?.colW ?? DEFAULT_COLS, rowH = project?.calendar?.rowH ?? DEFAULT_ROWS;
+  const gridRef = useRef({ colW, rowH }); const dragging = useRef(false); if (!dragging.current) gridRef.current = { colW, rowH };
+  const [showHandles, setShowHandles] = useState(true);
+  const applyGrid = (cw: number[], rh: number[], commit: boolean) => {
+    layoutGrid(cv.current!.getObjects(), project!.width, project!.height, cw, rh); cv.current!.requestRenderAll();
+    gridRef.current = { colW: cw, rowH: rh };
+    if (commit) { update(project!.id, { calendar: { ...project!.calendar!, colW: cw, rowH: rh } }); pushHist(); persist(); } else rerender();
+  };
+  const dragLine = (kind: 'col' | 'row', i: number) => (ev: React.PointerEvent) => {
+    ev.preventDefault(); dragging.current = true; const g = gridGeometry(project!.width, project!.height);
+    const start = kind === 'col' ? ev.clientX : ev.clientY, base = kind === 'col' ? [...gridRef.current.colW] : [...gridRef.current.rowH];
+    const total = base.reduce((a, b) => a + b, 0), span = kind === 'col' ? g.gw : g.gh;
+    const move = (e: PointerEvent) => {
+      const dw = (((kind === 'col' ? e.clientX : e.clientY) - start) / zoom) * total / span;
+      const w = [...base], d = Math.max(-(base[i - 1] - 0.25), Math.min(base[i] - 0.25, dw));
+      w[i - 1] = base[i - 1] + d; w[i] = base[i] - d;
+      kind === 'col' ? applyGrid(w, gridRef.current.rowH, false) : applyGrid(gridRef.current.colW, w, false);
+    };
+    const up = () => { dragging.current = false; window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); applyGrid(gridRef.current.colW, gridRef.current.rowH, true); };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+  };
   const setBg = (bg: string) => { const c = cv.current!; c.backgroundColor = bg; pagesRef.current[pageIdx].bg = bg; c.renderAll(); pushHist(); persist(); };
 
   const dataUrl = (fmt: 'png' | 'jpeg') => { const c = cv.current!; c.discardActiveObject(); c.renderAll(); return c.toDataURL({ format: fmt, quality: 0.92, multiplier: 1 / zoom }); };
@@ -189,10 +211,11 @@ export default function Editor() {
 
       <div className="flex flex-1 min-h-0">
         <aside className="w-64 border-r border-latte/40 p-3 overflow-y-auto space-y-3 text-sm bg-cream/60">
-          {project.calendar && <Sec title="Calendar colours">
-            <label className="flex items-center gap-2">Paper <input type="color" value={project.calendar.paper ?? '#faf7f0'} onChange={e => recolor(e.target.value, project.calendar!.ink ?? '#4a4036')} /></label>
-            <label className="flex items-center gap-2">Ink <input type="color" value={project.calendar.ink ?? '#4a4036'} onChange={e => recolor(project.calendar!.paper ?? '#faf7f0', e.target.value)} /></label>
-            <button className="btn col-span-2" onClick={() => { cv.current && pushHist(); persist(); }}>Apply</button>
+          {project.calendar && <Sec title="Calendar">
+            <label className="flex items-center gap-2">Paper <input type="color" value={themeFor(project.calendar).bg} onChange={e => recolor(e.target.value, themeFor(project.calendar).text)} /></label>
+            <label className="flex items-center gap-2">Ink <input type="color" value={themeFor(project.calendar).text} onChange={e => recolor(themeFor(project.calendar).bg, e.target.value)} /></label>
+            <button className="btn" onClick={() => setShowHandles(v => !v)}>{showHandles ? 'Hide' : 'Show'} resize handles</button>
+            <button className="btn" onClick={() => applyGrid(DEFAULT_COLS, DEFAULT_ROWS, true)}>Reset sizes</button>
           </Sec>}
           <Sec title="Add">
             <label className="btn cursor-pointer text-center">Photo<input hidden type="file" accept="image/*" multiple onChange={e => Array.from(e.target.files || []).forEach(f => addImage(f))} /></label>
@@ -212,7 +235,11 @@ export default function Editor() {
         </aside>
 
         <main ref={wrap} className="flex-1 overflow-auto dots bg-[#e4d4b6]/60 p-10 flex">
-          <div className="m-auto shadow-[0_20px_50px_-15px_rgba(60,40,20,.5)] rounded-sm ring-1 ring-black/5"><canvas ref={el} /></div>
+          <div className="m-auto relative shadow-[0_20px_50px_-15px_rgba(60,40,20,.5)] rounded-sm ring-1 ring-black/5"><canvas ref={el} />
+            {project.calendar && showHandles && (() => { const g = gridGeometry(project.width, project.height), ce = edges(gridRef.current.colW), re = edges(gridRef.current.rowH); return <>
+              {ce.slice(1, -1).map((p, k) => <div key={'c' + k} onPointerDown={dragLine('col', k + 1)} title="Drag to resize column" className="absolute group cursor-col-resize" style={{ left: (g.m + g.gw * p) * zoom - 6, top: (g.gridTop - g.headerH) * zoom, width: 12, height: (g.gh + g.headerH) * zoom, touchAction: 'none' }}><i className="absolute left-1/2 top-0 bottom-0 w-px bg-rose-400/0 group-hover:bg-rose-400" /><i className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-8 rounded-full bg-rose-400/25 group-hover:bg-rose-500" /></div>)}
+              {re.slice(1, -1).map((p, k) => <div key={'r' + k} onPointerDown={dragLine('row', k + 1)} title="Drag to resize row" className="absolute group cursor-row-resize" style={{ top: (g.gridTop + g.gh * p) * zoom - 6, left: g.m * zoom, height: 12, width: g.gw * zoom, touchAction: 'none' }}><i className="absolute top-1/2 left-0 right-0 h-px bg-rose-400/0 group-hover:bg-rose-400" /><i className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-2.5 w-8 rounded-full bg-rose-400/25 group-hover:bg-rose-500" /></div>)}</>; })()}
+          </div>
         </main>
 
         <aside className="w-64 border-l border-latte/40 p-3 overflow-y-auto text-sm bg-cream/60 space-y-3">

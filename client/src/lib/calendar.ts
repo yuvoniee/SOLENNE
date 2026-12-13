@@ -28,14 +28,42 @@ export function recolorCalendar(objs: FabricObject[], T: Theme) {
     else if (n === 'Doodle heart') o.set({ stroke: T.accent });
     else if (n === 'Month title' || n === 'Year' || n.startsWith('Weekday') || n.startsWith('Day ')) o.set({ fill: T.text });
     else if (n.startsWith('Out ')) o.set({ fill: T.muted });
-    else if (n === 'Cell') o.set({ stroke: T.line, fill: o.fill === 'rgba(0,0,0,0)' ? o.fill : T.dim });
+    else if (n === 'Cell' || n.startsWith('Cell')) o.set({ stroke: T.line, fill: o.fill === 'rgba(0,0,0,0)' ? o.fill : T.dim });
     else if (n === 'Grid line') o.set({ stroke: T.line });
   }
 }
+/** Grid geometry shared by the builder, the relayout and the editor's drag handles. */
+export const gridGeometry = (W: number, H: number) => {
+  const m = 24, top = Math.round(H * 0.33), headerH = 36, gridTop = top + 135 + headerH;
+  return { m, headerH, gridTop, gw: W - m * 2, gh: H - gridTop - m - 20 };
+};
+export const DEFAULT_COLS = [1, 1, 1, 1, 1, 1, 1];
+export const DEFAULT_ROWS = [1, 1, 1, 1, 1, 1];
+/** Cumulative edges (0..1) for a list of weights. */
+export const edges = (w: number[]) => { const s = w.reduce((a, b) => a + b, 0); let acc = 0; return [0, ...w.map(v => (acc += v) / s)]; };
+
+/** Moves/resizes the grid objects (found by their row/col tags) to match the given column widths and row heights. Edited content is untouched. */
+export function layoutGrid(objs: FabricObject[], W: number, H: number, colW: number[], rowH: number[]) {
+  const { m, headerH, gridTop, gw, gh } = gridGeometry(W, H);
+  const ce = edges(colW), re = edges(rowH);
+  for (const o of objs as any[]) {
+    const r: number | undefined = o.gridRow, c: number | undefined = o.gridCol;
+    if (c === undefined) continue;
+    const x = m + gw * ce[c], cw = gw * (ce[c + 1] - ce[c]);
+    if (r === undefined) { o.set({ left: x, width: cw }); }                       // weekday header
+    else {
+      const y = gridTop + gh * re[r], ch = gh * (re[r + 1] - re[r]);
+      if ((o.name as string).startsWith('Cell')) o.set({ left: x + 2, top: y + 2, width: Math.max(4, cw - 4), height: Math.max(4, ch - 4) });
+      else o.set({ left: x + 8, top: y + 6, width: Math.max(16, Math.min(40, cw - 10)) });
+    }
+    o.setCoords();
+  }
+}
+const tag = (o: FabricObject, r: number | undefined, c: number) => { (o as any).gridRow = r; (o as any).gridCol = c; return o; };
 const DAYS = ['SUN','MON','TUE','WED','THU','FRI','SAT'];
 
 /** Builds editable Fabric objects for a month grid (Sunday-first) with a photo area on top. */
-export function buildCalendar(year: number, month: number, W: number, H: number, theme: Theme = THEMES.cocoa): FabricObject[] {
+export function buildCalendar(year: number, month: number, W: number, H: number, theme: Theme = THEMES.cocoa, colW = DEFAULT_COLS, rowH = DEFAULT_ROWS): FabricObject[] {
   const T = theme;
   const out: FabricObject[] = [];
   const m = 24, top = Math.round(H * 0.33), headerH = 36;
@@ -54,7 +82,7 @@ export function buildCalendar(year: number, month: number, W: number, H: number,
   out.push(new Textbox(String(year), { left: 0, top: top + 100, width: W, textAlign: 'center', fontFamily: 'Special Elite', fontSize: 18, charSpacing: 300, fill: T.text, ...o0, name: 'Year' }));
 
   DAYS.forEach((d, i) => {
-    out.push(new Textbox(d, { left: m + i * cw, top: gridTop - headerH + 8, width: cw, textAlign: 'center', fontFamily: 'Inter', fontWeight: '600', fontSize: 15, fill: T.text, ...lock, name: 'Weekday ' + d }));
+    out.push(tag(new Textbox(d, { left: m + i * cw, top: gridTop - headerH + 8, width: cw, textAlign: 'center', fontFamily: 'Inter', fontWeight: '600', fontSize: 15, fill: T.text, ...lock, name: 'Weekday ' + d }), undefined, i));
   });
   const first = new Date(year, month, 1).getDay();
   const days = new Date(year, month + 1, 0).getDate();
@@ -62,10 +90,11 @@ export function buildCalendar(year: number, month: number, W: number, H: number,
   for (let r = 0; r < rows; r++) for (let c = 0; c < 7; c++) {
     const idx = r * 7 + c, n = idx - first + 1, inMonth = n >= 1 && n <= days;
     const x = m + c * cw, y = gridTop + r * ch;
-    out.push(new Rect({ left: x + 2, top: y + 2, width: cw - 4, height: ch - 4, rx: 8, ry: 8, fill: inMonth ? 'rgba(0,0,0,0)' : T.dim, stroke: T.line, strokeWidth: 1, ...lock, name: 'Cell' }));
+    out.push(tag(new Rect({ left: x + 2, top: y + 2, width: cw - 4, height: ch - 4, rx: 8, ry: 8, fill: inMonth ? 'rgba(0,0,0,0)' : T.dim, stroke: T.line, strokeWidth: 1, ...lock, name: 'Cell' }), r, c));
     const label = inMonth ? n : n < 1 ? prevDays + n : n - days;
-    out.push(new Textbox(String(label).padStart(2, '0'), { left: x + 8, top: y + 6, width: 40, fontFamily: 'Inter', fontSize: 17, fill: inMonth ? T.text : T.muted, ...lock, name: inMonth ? `Day ${label}` : `Out ${label}` }));
+    out.push(tag(new Textbox(String(label).padStart(2, '0'), { left: x + 8, top: y + 6, width: 40, fontFamily: 'Inter', fontSize: 17, fill: inMonth ? T.text : T.muted, ...lock, name: inMonth ? `Day ${label}` : `Out ${label}` }), r, c));
   }
   out.push(new Line([m, gridTop - headerH, W - m, gridTop - headerH], { stroke: T.line, strokeWidth: 2, ...lock, name: 'Grid line' }));
+  layoutGrid(out, W, H, colW, rowH);
   return out;
 }
