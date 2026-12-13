@@ -188,6 +188,30 @@ export default function Editor() {
     if (all) await loadPage(cur);
     pdf.save(`${project!.name}.pdf`);
   };
+  // ---- Stories export (1080x1920). Web apps can't post to Instagram/WhatsApp directly, so we render the image and hand it to the OS share sheet.
+  const [story, setStory] = useState<null | { url: string; blob: Blob }>(null);
+  const [storyBg, setStoryBg] = useState<'paper' | 'blur' | 'dark'>('paper');
+  const [storySafe, setStorySafe] = useState(true);
+  const renderStory = async (bg: typeof storyBg, safe: boolean) => {
+    const img = new Image(); img.src = dataUrl('png'); await img.decode();
+    const W = 1080, H = 1920, c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d')!;
+    const paper = pagesRef.current[idxRef.current].bg;
+    if (bg === 'blur') { g.filter = 'blur(40px) brightness(.95)'; const s = Math.max(W / img.width, H / img.height) * 1.15; g.drawImage(img, (W - img.width * s) / 2, (H - img.height * s) / 2, img.width * s, img.height * s); g.filter = 'none'; }
+    else { g.fillStyle = bg === 'dark' ? '#241b15' : paper; g.fillRect(0, 0, W, H); }
+    // Instagram covers ~250px top and bottom with its UI; keep the page inside the safe area
+    const padX = safe ? 60 : 0, padT = safe ? 220 : 0, padB = safe ? 260 : 0;
+    const s = Math.min((W - padX * 2) / img.width, (H - padT - padB) / img.height);
+    const w = img.width * s, h = img.height * s, x = (W - w) / 2, y = padT + (H - padT - padB - h) / 2;
+    g.shadowColor = 'rgba(0,0,0,.28)'; g.shadowBlur = 40; g.shadowOffsetY = 12; g.drawImage(img, x, y, w, h);
+    const blob: Blob = await new Promise(r => c.toBlob(b => r(b!), 'image/png'));
+    setStory(old => { if (old) URL.revokeObjectURL(old.url); return { url: URL.createObjectURL(blob), blob }; });
+  };
+  const openStory = () => { persist(); renderStory(storyBg, storySafe); };
+  const shareStory = async () => {
+    if (!story) return; const file = new File([story.blob], `${project!.name}-story.png`, { type: 'image/png' });
+    if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: project!.name }); } catch { /* cancelled */ } }
+    else { download(story.url, file.name); alert('Your browser can\'t open the share sheet, so the story image was downloaded. Open Instagram or WhatsApp, create a Story and pick it from your gallery.'); }
+  };
   const share = () => { persist(); const url = dataUrl('png'); const w = window.open(); w?.document.write(`<title>${project!.name}</title><body style="margin:0;background:#222;display:grid;place-items:center"><img src="${url}" style="max-width:100%">`); };
 
   if (!project) return <div className="p-8">Project not found. <button className="btn" onClick={() => nav('/')}>Back</button></div>;
@@ -205,6 +229,7 @@ export default function Editor() {
         <div className="ml-auto flex gap-1">
           <button className="btn" onClick={() => exportImg('png')}>PNG</button><button className="btn" onClick={() => exportImg('jpeg')}>JPG</button>
           <button className="btn" onClick={() => exportPdf(false)}>PDF page</button><button className="btn" onClick={() => exportPdf(true)}>PDF album</button>
+          <button className="btn" onClick={openStory}>📱 Story</button>
           <button className="btn-primary" onClick={share}>Preview / share</button>
         </div>
       </div>
@@ -281,6 +306,20 @@ export default function Editor() {
         </aside>
       </div>
 
+      {story && <div className="fixed inset-0 z-50 bg-cocoa/50 backdrop-blur-sm flex items-center justify-center p-6" onClick={() => setStory(null)}>
+        <div className="card !bg-cream p-5 flex gap-6 max-h-[92vh]" onClick={e => e.stopPropagation()}>
+          <img src={story.url} className="h-[78vh] rounded-2xl shadow-lg" style={{ aspectRatio: '9/16' }} />
+          <div className="w-64 flex flex-col gap-3 text-sm">
+            <h3 className="font-display text-xl">Share as a Story</h3>
+            <p className="opacity-70 text-xs">1080 × 1920 — works for Instagram and WhatsApp Stories.</p>
+            <div className="panel"><div className="mb-2 font-medium">Background</div>
+              <div className="flex gap-1">{(['paper', 'blur', 'dark'] as const).map(b => <button key={b} className={`btn capitalize ${storyBg === b ? '!bg-cocoa !text-cream' : ''}`} onClick={() => { setStoryBg(b); renderStory(b, storySafe); }}>{b}</button>)}</div>
+              <label className="flex items-center gap-2 mt-3"><input type="checkbox" checked={storySafe} onChange={e => { setStorySafe(e.target.checked); renderStory(storyBg, e.target.checked); }} />Keep inside Instagram's safe area</label></div>
+            <button className="btn-primary" onClick={shareStory}>Share to Instagram / WhatsApp…</button>
+            <button className="btn" onClick={() => download(story.url, `${project!.name}-story.png`)}>Download image</button>
+            <p className="text-xs opacity-60">Apps don't let websites post Stories directly. "Share" opens your phone's share sheet — choose Instagram Stories or WhatsApp Status. On desktop the image is downloaded so you can upload it from your phone.</p>
+            <button className="btn mt-auto" onClick={() => setStory(null)}>Close</button>
+          </div></div></div>}
       <footer className="border-t border-latte/40 bg-white/40 backdrop-blur px-5 py-3 flex items-center gap-2 text-sm overflow-x-auto">
         {pagesRef.current.map((p, i) => <button key={p.id} onClick={() => switchPage(i)} className={`btn ${i === pageIdx ? '!bg-cocoa !text-cream' : ''}`}>Page {i + 1}</button>)}
         <button className="btn" onClick={addPage}>+ Add</button><button className="btn" onClick={dupPage}>Duplicate</button>
