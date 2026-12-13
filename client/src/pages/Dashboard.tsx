@@ -33,39 +33,55 @@ export default function Dashboard() {
     .sort((a, b) => b.updatedAt - a.updatedAt);
 
   return (
-    <div className="max-w-6xl mx-auto p-8">
-      <header className="flex items-end justify-between mb-8">
-        <div><h1 className="font-display text-5xl">Solenne</h1><p className="font-hand text-2xl text-cocoa/70">keep your little moments</p></div>
+    <div className="max-w-6xl mx-auto px-8 pb-16">
+      <header className="relative pt-14 pb-12 text-center">
+        <span className="absolute left-[12%] top-10 text-4xl rotate-[-14deg]">🌸</span>
+        <span className="absolute right-[14%] top-16 text-4xl rotate-[12deg]">☕</span>
+        <span className="absolute right-[26%] top-6 text-2xl rotate-6">🦋</span>
+        <span className="absolute left-[24%] top-24 text-2xl -rotate-6">🎀</span>
+        <p className="font-hand text-2xl text-cocoa/60 mb-1">your little moments, kept</p>
+        <h1 className="font-display text-7xl tracking-[0.12em]">SOLENNE</h1>
+        <p className="mt-3 text-sm text-cocoa/60 tracking-widest uppercase">digital scrapbook · memory calendar</p>
       </header>
 
-      <h2 className="font-display text-2xl mb-3">Start something new</h2>
-      <div className="flex items-center gap-2 mb-4 text-sm">
-        Calendar month:
-        <select className="btn" value={month} onChange={e => setMonth(+e.target.value)}>{MONTHS.map((m, i) => <option key={m} value={i}>{m}</option>)}</select>
-        <input className="btn w-24" type="number" value={year} onChange={e => setYear(+e.target.value)} />
+      <div className="flex items-end justify-between mb-4">
+        <h2 className="font-display text-2xl">Start something new</h2>
+        <div className="flex items-center gap-2 text-sm">
+          <span className="font-hand text-xl">calendar for</span>
+          <select className="btn" value={month} onChange={e => setMonth(+e.target.value)}>{MONTHS.map((m, i) => <option key={m} value={i}>{m}</option>)}</select>
+          <input className="btn w-20" type="number" value={year} onChange={e => setYear(+e.target.value)} />
+        </div>
       </div>
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-12">
-        {TEMPLATES.map(t => (
-          <button key={t.kind} onClick={() => start(t)} className="rounded-2xl bg-paper/60 hover:bg-paper border border-latte p-5 text-left transition">
-            <div className="text-4xl mb-6">{t.emoji}</div><div className="font-medium text-sm">{t.name}</div>
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-14">
+        {TEMPLATES.map((t, i) => (
+          <button key={t.kind} onClick={() => start(t)} className={`card group relative p-5 pt-8 text-left hover:-translate-y-1 transition ${t.kind === 'calendar' ? 'ring-2 ring-blush/70' : ''}`}>
+            <i className="tape" style={{ top: -8, left: 18, transform: `rotate(${i % 2 ? 5 : -6}deg)` }} />
+            <div className="text-4xl mb-8 group-hover:scale-110 transition">{t.emoji}</div>
+            <div className="font-medium text-sm leading-tight">{t.name}</div>
+            {t.kind === 'calendar' && <div className="font-hand text-lg text-cocoa/60 -mb-1">signature ✦</div>}
           </button>))}
       </div>
 
-      <div className="flex items-center gap-4 mb-3">
+      <div className="flex items-center gap-5 mb-4">
         <h2 className="font-display text-2xl">My creations</h2>
-        {(['all', 'fav', 'archived'] as const).map(t => (
-          <button key={t} onClick={() => setTab(t)} className={`text-sm ${tab === t ? 'underline font-semibold' : 'opacity-60'}`}>{t === 'fav' ? 'Favorites' : t === 'all' ? 'All' : 'Archived'}</button>))}
+        <div className="flex gap-1 rounded-full bg-white/50 p-1 border border-latte/40">
+          {(['all', 'fav', 'archived'] as const).map(t => (
+            <button key={t} onClick={() => setTab(t)} className={`px-3 py-1 rounded-full text-xs transition ${tab === t ? 'bg-cocoa text-cream' : 'opacity-70 hover:opacity-100'}`}>{t === 'fav' ? 'Favorites' : t === 'all' ? 'All' : 'Archived'}</button>))}
+        </div>
       </div>
-      {shown.length === 0 && <p className="opacity-60">Nothing here yet — pick a template above.</p>}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        {shown.map(p => (
-          <div key={p.id} className="rounded-2xl border border-latte bg-white/50 p-4">
+      {shown.length === 0 && <div className="card p-10 text-center"><p className="font-hand text-3xl text-cocoa/60">nothing here yet…</p><p className="text-sm opacity-60">pick a template above to begin your first page</p></div>}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-5">
+        {shown.map((p, i) => (
+          <div key={p.id} className="card p-3 hover:-translate-y-1 transition">
             <button onClick={() => nav(`/editor/${p.id}`)} className="block w-full text-left">
-              <div className="h-24 rounded-lg mb-3" style={{ background: p.pages[0]?.bg }} />
-              <div className="font-medium truncate">{p.name}</div>
-              <div className="text-xs opacity-60">{p.pages.length} page(s) · {new Date(p.updatedAt).toLocaleDateString()}</div>
+              <div className="relative h-44 rounded-2xl overflow-hidden mb-3 shadow-inner flex items-center justify-center" style={{ background: p.pages[0]?.bg }}>
+                {p.thumb ? <img src={p.thumb} className="h-full object-cover object-top" style={{ transform: `rotate(${(i % 3 - 1) * 1.2}deg)` }} /> : <span className="font-hand text-2xl opacity-40">empty</span>}
+                {p.favorite && <span className="absolute top-2 right-2 text-lg">★</span>}
+              </div>
+              <div className="font-display truncate px-1">{p.name}</div>
+              <div className="text-xs opacity-60 px-1">{p.pages.length} page{p.pages.length > 1 ? 's' : ''} · {new Date(p.updatedAt).toLocaleDateString()}</div>
             </button>
-            <div className="flex flex-wrap gap-1 mt-3 text-xs">
+            <div className="flex flex-wrap gap-1 mt-3">
               <button className="btn" onClick={() => { const n = prompt('Rename', p.name); if (n) update(p.id, { name: n }); }}>Rename</button>
               <button className="btn" onClick={() => update(p.id, { favorite: !p.favorite })}>{p.favorite ? '★' : '☆'}</button>
               <button className="btn" onClick={() => duplicate(p.id)}>Copy</button>

@@ -4,6 +4,7 @@ export interface Page { id: string; json: object | null; bg: string }
 export interface Project {
   id: string; name: string; kind: string; width: number; height: number;
   pages: Page[]; favorite: boolean; archived: boolean; updatedAt: number;
+  thumb?: string;
   calendar?: { year: number; month: number };
 }
 const KEY = 'solenne.projects.v1';

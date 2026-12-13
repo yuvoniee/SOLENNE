@@ -38,10 +38,15 @@ export default function Editor() {
   const persist = useCallback(() => {
     if (!cv.current || !project) return;
     pagesRef.current[idxRef.current] = { ...pagesRef.current[idxRef.current], json: snapshot() };
-    update(project.id, { pages: pagesRef.current });
+    update(project.id, { pages: pagesRef.current, thumb: pageIdx0Thumb() });
     setSaved('Saved ' + new Date().toLocaleTimeString());
   }, [project?.id]);
 
+  const pageIdx0Thumb = () => {
+    const c = cv.current!; if (idxRef.current !== 0) return project?.thumb;
+    c.discardActiveObject(); c.renderAll();
+    return c.toDataURL({ format: 'jpeg', quality: 0.6, multiplier: 260 / (project!.width * c.getZoom()) });
+  };
   const pushHist = () => {
     const h = hist.current; if (h.busy || !cv.current) return;
     h.stack = h.stack.slice(0, h.i + 1); h.stack.push(JSON.stringify(snapshot())); h.i = h.stack.length - 1;
@@ -159,9 +164,9 @@ export default function Editor() {
 
   return (
     <div className="h-screen flex flex-col">
-      <div className="flex items-center gap-2 px-4 py-2 border-b border-latte bg-paper/50 text-sm flex-wrap">
+      <div className="flex items-center gap-2 px-5 py-3 border-b border-latte/40 bg-white/40 backdrop-blur text-sm flex-wrap">
         <button className="btn" onClick={() => { persist(); nav('/'); }}>← Home</button>
-        <input className="btn w-48 font-display" value={project.name} onChange={e => update(project.id, { name: e.target.value })} />
+        <input className="btn w-52 font-display text-base !rounded-xl" value={project.name} onChange={e => update(project.id, { name: e.target.value })} />
         <button className="btn" onClick={undo}>Undo</button><button className="btn" onClick={redo}>Redo</button>
         <label className="flex items-center gap-1 ml-2">Zoom <input type="range" min={0.2} max={1} step={0.05} value={zoom} onChange={e => setZoom(+e.target.value)} /></label>
         <span className="opacity-60 text-xs ml-2">{saved}</span>
@@ -173,7 +178,7 @@ export default function Editor() {
       </div>
 
       <div className="flex flex-1 min-h-0">
-        <aside className="w-64 border-r border-latte p-3 overflow-y-auto space-y-4 text-sm bg-cream">
+        <aside className="w-64 border-r border-latte/40 p-3 overflow-y-auto space-y-3 text-sm bg-cream/60">
           <Sec title="Add">
             <label className="btn cursor-pointer text-center">Photo<input hidden type="file" accept="image/*" multiple onChange={e => Array.from(e.target.files || []).forEach(f => addImage(f))} /></label>
             <label className="btn cursor-pointer text-center">Photo → Sticker<input hidden type="file" accept="image/*" onChange={e => e.target.files?.[0] && addImage(e.target.files[0], true)} /></label>
@@ -190,11 +195,11 @@ export default function Editor() {
             <button className="btn col-span-2" onClick={() => { const c = cv.current!; c.backgroundColor = ''; setBg('#fffdf7'); }}>Plain paper</button></Sec>
         </aside>
 
-        <main ref={wrap} className="flex-1 overflow-auto bg-latte/40 p-8 flex">
-          <div className="m-auto shadow-xl"><canvas ref={el} /></div>
+        <main ref={wrap} className="flex-1 overflow-auto dots bg-[#e4d4b6]/60 p-10 flex">
+          <div className="m-auto shadow-[0_20px_50px_-15px_rgba(60,40,20,.5)] rounded-sm ring-1 ring-black/5"><canvas ref={el} /></div>
         </main>
 
-        <aside className="w-64 border-l border-latte p-3 overflow-y-auto text-sm bg-cream space-y-4">
+        <aside className="w-64 border-l border-latte/40 p-3 overflow-y-auto text-sm bg-cream/60 space-y-3">
           {sel && <Sec title="Selected">
             <label className="col-span-2 flex items-center gap-2">Opacity <input className="flex-1" type="range" min={0.1} max={1} step={0.05} value={T.opacity ?? 1} onChange={e => act(o => o.set({ opacity: +e.target.value }))} /></label>
             <button className="btn" onClick={() => act(o => o.rotate(((o.angle ?? 0) + 15) % 360))}>Rotate 15°</button>
@@ -233,7 +238,7 @@ export default function Editor() {
         </aside>
       </div>
 
-      <footer className="border-t border-latte bg-paper/50 px-4 py-2 flex items-center gap-2 text-sm overflow-x-auto">
+      <footer className="border-t border-latte/40 bg-white/40 backdrop-blur px-5 py-3 flex items-center gap-2 text-sm overflow-x-auto">
         {pagesRef.current.map((p, i) => <button key={p.id} onClick={() => switchPage(i)} className={`btn ${i === pageIdx ? '!bg-cocoa !text-cream' : ''}`}>Page {i + 1}</button>)}
         <button className="btn" onClick={addPage}>+ Add</button><button className="btn" onClick={dupPage}>Duplicate</button>
         <button className="btn" onClick={() => movePage(-1)}>← Move</button><button className="btn" onClick={() => movePage(1)}>Move →</button>
@@ -244,5 +249,5 @@ export default function Editor() {
 }
 
 function Sec({ title, children }: { title: string; children: React.ReactNode }) {
-  return <section><h3 className="font-display text-base mb-2">{title}</h3><div className="grid grid-cols-2 gap-1.5">{children}</div></section>;
+  return <section className="panel"><h3 className="font-display text-[15px] mb-2 tracking-wide">{title}</h3><div className="grid grid-cols-2 gap-1.5">{children}</div></section>;
 }
