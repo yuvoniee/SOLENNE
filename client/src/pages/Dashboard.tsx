@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useStore } from '../store';
+import { useAuth } from '../auth';
 import { MONTHS, THEMES, themeFor } from '../lib/calendar';
 
 const TEMPLATES = [
@@ -15,7 +16,11 @@ const TEMPLATES = [
 
 export default function Dashboard() {
   const nav = useNavigate();
-  const { projects, create, update, duplicate, remove } = useStore();
+  const { projects, create, update, duplicate, remove, load, loaded, flush, sync } = useStore();
+  const { user, logout } = useAuth();
+  const [err, setErr] = useState('');
+  const guard = (fn: () => Promise<unknown>) => fn().catch((e: Error) => setErr(e.message));
+  useEffect(() => { flush().then(load).catch(e => setErr(e.message)); }, []);
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth());
@@ -25,21 +30,22 @@ export default function Dashboard() {
   const [ink, setInk] = useState('#4a4036');
   const [tab, setTab] = useState<'all' | 'fav' | 'archived'>('all');
 
-  const start = (t: typeof TEMPLATES[number]) => {
-    const p = create({
+  const start = (t: typeof TEMPLATES[number]) => guard(async () => {
+    const p = await create({
       name: t.kind === 'calendar' ? `${MONTHS[month]} ${year}` : t.name,
       kind: t.kind, width: t.kind === 'calendar' && storySize ? 1080 : t.w, height: t.kind === 'calendar' && storySize ? 1920 : t.h,
       calendar: t.kind === 'calendar' ? { year, month, theme, paper, ink } : undefined,
       pages: [{ id: crypto.randomUUID(), json: null, bg: t.kind === 'calendar' ? themeFor({ theme, paper, ink }).bg : t.kind === 'journal' ? '#f6efe0' : '#f3e9d6' }],
     });
     nav(`/editor/${p.id}`);
-  };
+  });
   const shown = projects.filter(p => tab === 'archived' ? p.archived : !p.archived && (tab === 'all' || p.favorite))
     .sort((a, b) => b.updatedAt - a.updatedAt);
 
   return (
     <div className="max-w-6xl mx-auto px-8 pb-16">
       <header className="relative pt-14 pb-12 text-center">
+        <div className="absolute right-0 top-4 flex items-center gap-2 text-sm"><span className="font-hand text-xl">hi, {user?.name}</span>{sync === 'error' && <span className="text-xs text-red-700">unsynced changes — retrying</span>}<button className="btn" onClick={logout}>Sign out</button></div>
         <span className="absolute left-[12%] top-10 text-4xl rotate-[-14deg]">🌸</span>
         <span className="absolute right-[14%] top-16 text-4xl rotate-[12deg]">☕</span>
         <span className="absolute right-[26%] top-6 text-2xl rotate-6">🦋</span>
@@ -49,6 +55,7 @@ export default function Dashboard() {
         <p className="mt-3 text-sm text-cocoa/60 tracking-widest uppercase">digital scrapbook · memory calendar</p>
       </header>
 
+      {err && <p className="mb-4 text-sm text-red-700" role="alert">{err}</p>}
       <div className="flex items-end justify-between mb-4">
         <h2 className="font-display text-2xl">Start something new</h2>
         <div className="flex items-center gap-2 text-sm">
@@ -78,7 +85,8 @@ export default function Dashboard() {
             <button key={t} onClick={() => setTab(t)} className={`px-3 py-1 rounded-full text-xs transition ${tab === t ? 'bg-cocoa text-cream' : 'opacity-70 hover:opacity-100'}`}>{t === 'fav' ? 'Favorites' : t === 'all' ? 'All' : 'Archived'}</button>))}
         </div>
       </div>
-      {shown.length === 0 && <div className="card p-10 text-center"><p className="font-hand text-3xl text-cocoa/60">nothing here yet…</p><p className="text-sm opacity-60">pick a template above to begin your first page</p></div>}
+      {!loaded && <p className="font-hand text-2xl opacity-60">loading your creations…</p>}
+      {loaded && shown.length === 0 && <div className="card p-10 text-center"><p className="font-hand text-3xl text-cocoa/60">nothing here yet…</p><p className="text-sm opacity-60">pick a template above to begin your first page</p></div>}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-5">
         {shown.map((p, i) => (
           <div key={p.id} className="card p-3 hover:-translate-y-1 transition">
@@ -88,14 +96,14 @@ export default function Dashboard() {
                 {p.favorite && <span className="absolute top-2 right-2 text-lg">★</span>}
               </div>
               <div className="font-display truncate px-1">{p.name}</div>
-              <div className="text-xs opacity-60 px-1">{p.pages.length} page{p.pages.length > 1 ? 's' : ''} · {new Date(p.updatedAt).toLocaleDateString()}</div>
+              <div className="text-xs opacity-60 px-1">{(p.pageCount ?? p.pages.length)} page{(p.pageCount ?? p.pages.length) > 1 ? 's' : ''} · {new Date(p.updatedAt).toLocaleDateString()}</div>
             </button>
             <div className="flex flex-wrap gap-1 mt-3">
               <button className="btn" onClick={() => { const n = prompt('Rename', p.name); if (n) update(p.id, { name: n }); }}>Rename</button>
               <button className="btn" onClick={() => update(p.id, { favorite: !p.favorite })}>{p.favorite ? '★' : '☆'}</button>
-              <button className="btn" onClick={() => duplicate(p.id)}>Copy</button>
+              <button className="btn" onClick={() => guard(() => duplicate(p.id))}>Copy</button>
               <button className="btn" onClick={() => update(p.id, { archived: !p.archived })}>{p.archived ? 'Restore' : 'Archive'}</button>
-              <button className="btn" onClick={() => confirm('Delete this project?') && remove(p.id)}>Delete</button>
+              <button className="btn" onClick={() => confirm('Delete this project?') && guard(() => remove(p.id))}>Delete</button>
             </div>
           </div>))}
       </div>

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Canvas, FabricImage, Textbox, Rect, Circle, Triangle, Polygon, Path, PencilBrush, type FabricObject } from 'fabric';
 import { jsPDF } from 'jspdf';
-import { uid, useStore, type Page } from '../store';
+import { uid, useStore, writeBackup, type Page } from '../store';
+import { api, dataUrlToBlob, uploadImage } from '../lib/api';
 import { buildCalendar, themeFor, deriveTheme, recolorCalendar, layoutGrid, gridGeometry, edges, DEFAULT_COLS, DEFAULT_ROWS } from '../lib/calendar';
 import { makeSticker } from '../lib/sticker';
 import { STICKER_PACK, svgUrl } from '../lib/stickers';
@@ -17,9 +18,18 @@ const heart = 'M12 21s-7.5-4.6-9.5-9.2C1 8 3.4 4.5 7 4.5c2 0 3.7 1.1 5 3 1.3-1.9
 const star = (r: number) => Array.from({ length: 10 }, (_, i) => { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.45 : r; return { x: r + rr * Math.cos(a), y: r + rr * Math.sin(a) }; });
 
 export default function Editor() {
+  const { id } = useParams(); const nav = useNavigate(); const open = useStore(s => s.open);
+  const [state, setState] = useState<'loading' | 'ready' | 'missing'>('loading'); const [msg, setMsg] = useState('');
+  useEffect(() => { setState('loading'); open(id!).then(() => setState('ready')).catch(e => { setMsg(e.message); setState('missing'); }); }, [id]);
+  if (state === 'loading') return <div className="h-screen grid place-items-center font-hand text-3xl">opening your page…</div>;
+  if (state === 'missing') return <div className="p-8">Couldn't open this project{msg ? ` (${msg})` : ''}. <button className="btn" onClick={() => nav('/')}>Back</button></div>;
+  return <EditorInner key={id} />;
+}
+
+function EditorInner() {
   const { id } = useParams(); const nav = useNavigate();
   const project = useStore(s => s.projects.find(p => p.id === id));
-  const update = useStore(s => s.update);
+  const update = useStore(s => s.update); const syncState = useStore(s => s.sync);
   const el = useRef<HTMLCanvasElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const cv = useRef<Canvas | null>(null);
@@ -39,6 +49,7 @@ export default function Editor() {
   const persist = useCallback(() => {
     if (!cv.current || !project) return;
     pagesRef.current[idxRef.current] = { ...pagesRef.current[idxRef.current], json: snapshot() };
+    writeBackup(project.id, pagesRef.current);
     update(project.id, { pages: pagesRef.current, thumb: pageIdx0Thumb() });
     setSaved('Saved ' + new Date().toLocaleTimeString());
   }, [project?.id]);
@@ -118,15 +129,20 @@ export default function Editor() {
     place(m[k]());
   };
   const readFile = (f: File) => new Promise<string>(r => { const fr = new FileReader(); fr.onload = () => r(fr.result as string); fr.readAsDataURL(f); });
+  // Images are uploaded so project JSON stays small; if the upload fails we fall back to embedding so nothing is lost.
+  const hosted = async (dataUrl: string, name: string, file?: Blob) => {
+    try { return await uploadImage(file ?? await dataUrlToBlob(dataUrl), name); } catch { setSaved('Upload failed — image embedded locally'); return dataUrl; }
+  };
   const addImage = async (f: File, sticker = false) => {
     let src = await readFile(f); if (sticker) src = await makeSticker(src);
-    const img = await FabricImage.fromURL(src);
+    src = await hosted(src, sticker ? f.name.replace(/\.\w+$/, '') + '.png' : f.name, sticker ? undefined : f);
+    const img = await FabricImage.fromURL(src, { crossOrigin: 'anonymous' });
     img.scaleToWidth(Math.min(420, project!.width * 0.5));
     if (!sticker) img.set({ shadow: undefined } as any);
     place(img);
   };
   const addPackSticker = async (svg: string) => {
-    const img = await FabricImage.fromURL(await makeSticker(svgUrl(svg), 8));
+    const img = await FabricImage.fromURL(await hosted(await makeSticker(svgUrl(svg), 8), 'sticker.png'), { crossOrigin: 'anonymous' });
     img.scaleToWidth(220); place(img);
   };
   const emojiSticker = (e: string) => addText(e, { fontSize: 120, width: 140, fontFamily: 'serif' });
@@ -215,7 +231,12 @@ export default function Editor() {
     if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: project!.name }); } catch { /* cancelled */ } }
     else { download(story.url, file.name); alert('Your browser can\'t open the share sheet, so the story image was downloaded. Open Instagram or WhatsApp, create a Story and pick it from your gallery.'); }
   };
-  const share = () => { persist(); const url = dataUrl('png'); const w = window.open(); w?.document.write(`<title>${project!.name}</title><body style="margin:0;background:#222;display:grid;place-items:center"><img src="${url}" style="max-width:100%">`); };
+  const [shareUrl, setShareUrl] = useState<string | null>(null); const [shareErr, setShareErr] = useState('');
+  const openShare = async () => {
+    setShareErr(''); persist(); await useStore.getState().flush();
+    try { const { token } = await api('POST', `/projects/${project!.id}/share`); setShareUrl(`${location.origin}/s/${token}`); } catch (x) { setShareErr((x as Error).message); setShareUrl(''); }
+  };
+  const stopShare = async () => { await api('DELETE', `/projects/${project!.id}/share`); setShareUrl(null); };
 
   if (!project) return <div className="p-8">Project not found. <button className="btn" onClick={() => nav('/')}>Back</button></div>;
   const objs = cv.current ? [...cv.current.getObjects()].reverse() : [];
@@ -224,16 +245,16 @@ export default function Editor() {
   return (
     <div className="h-screen flex flex-col">
       <div className="flex items-center gap-2 px-5 py-3 border-b border-latte/40 bg-white/40 backdrop-blur text-sm flex-wrap">
-        <button className="btn" onClick={() => { persist(); nav('/'); }}>← Home</button>
+        <button className="btn" onClick={async () => { persist(); await useStore.getState().flush(); nav('/'); }}>← Home</button>
         <input className="btn w-52 font-display text-base !rounded-xl" value={project.name} onChange={e => update(project.id, { name: e.target.value })} />
         <button className="btn" onClick={undo}>Undo</button><button className="btn" onClick={redo}>Redo</button>
         <label className="flex items-center gap-1 ml-2">Zoom <input type="range" min={0.2} max={1} step={0.05} value={zoom} onChange={e => setZoom(+e.target.value)} /></label>
-        <span className="opacity-60 text-xs ml-2">{saved}</span>
+        <span className="opacity-60 text-xs ml-2">{syncState === 'error' ? '⚠ offline — saved on this device, will retry' : syncState === 'saving' ? 'Saving…' : saved}</span>
         <div className="ml-auto flex gap-1">
           <button className="btn" onClick={() => exportImg('png')}>PNG</button><button className="btn" onClick={() => exportImg('jpeg')}>JPG</button>
           <button className="btn" onClick={() => exportPdf(false)}>PDF page</button><button className="btn" onClick={() => exportPdf(true)}>PDF album</button>
           <button className="btn" onClick={openStory}>📱 Story</button>
-          <button className="btn-primary" onClick={share}>Preview / share</button>
+          <button className="btn-primary" onClick={openShare}>🔗 Share link</button>
         </div>
       </div>
 
@@ -309,6 +330,15 @@ export default function Editor() {
         </aside>
       </div>
 
+      {shareUrl !== null && <div className="fixed inset-0 z-50 bg-cocoa/50 backdrop-blur-sm flex items-center justify-center p-6" onClick={() => setShareUrl(null)}>
+        <div className="card !bg-cream p-6 w-[28rem] space-y-3 text-sm" onClick={e => e.stopPropagation()}>
+          <h3 className="font-display text-xl">Share a read-only link</h3>
+          {shareErr ? <p className="text-red-700">{shareErr}</p> : <>
+            <p className="opacity-70">Anyone with this link can view (not edit) every page. Stop sharing any time.</p>
+            <input readOnly className="btn w-full !rounded-xl" value={shareUrl} onFocus={e => e.target.select()} />
+            <div className="flex gap-2"><button className="btn-primary" onClick={() => navigator.clipboard?.writeText(shareUrl)}>Copy link</button><button className="btn" onClick={stopShare}>Stop sharing</button></div></>}
+          <button className="btn" onClick={() => setShareUrl(null)}>Close</button>
+        </div></div>}
       {story && <div className="fixed inset-0 z-50 bg-cocoa/50 backdrop-blur-sm flex items-center justify-center p-6" onClick={() => setStory(null)}>
         <div className="card !bg-cream p-5 flex gap-6 max-h-[92vh]" onClick={e => e.stopPropagation()}>
           <img src={story.url} className="h-[78vh] rounded-2xl shadow-lg" style={{ aspectRatio: '9/16' }} />
