@@ -1,0 +1,248 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { Canvas, FabricImage, Textbox, Rect, Circle, Triangle, Polygon, Path, PencilBrush, type FabricObject } from 'fabric';
+import { jsPDF } from 'jspdf';
+import { uid, useStore, type Page } from '../store';
+import { buildCalendar } from '../lib/calendar';
+import { makeSticker } from '../lib/sticker';
+
+const BGS = ['#f3e9d6', '#d9c5a0', '#fffdf7', '#f7d9d9', '#dce8d5', '#d8e3f0', '#2b2118'];
+const FONTS = ['Inter', 'Special Elite', 'Caveat', 'Playfair Display', 'serif', 'monospace'];
+const STICKERS = ['☕', '🧁', '🌸', '🦋', '🎀', '⭐', '💌', '🍓', '🌷', '🧸', '🍪', '☁️'];
+const COLORS = ['#5a3e2b', '#e7a0a0', '#c0392b', '#e0b84c', '#7aa874', '#5b7fa6', '#ffffff', '#000000'];
+const PROPS = ['name', 'selectable', 'evented'];
+
+const heart = 'M12 21s-7.5-4.6-9.5-9.2C1 8 3.4 4.5 7 4.5c2 0 3.7 1.1 5 3 1.3-1.9 3-3 5-3 3.6 0 6 3.5 4.5 7.3C19.500 16.400 12 21 12 21z';
+const star = (r: number) => Array.from({ length: 10 }, (_, i) => { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.45 : r; return { x: r + rr * Math.cos(a), y: r + rr * Math.sin(a) }; });
+
+export default function Editor() {
+  const { id } = useParams(); const nav = useNavigate();
+  const project = useStore(s => s.projects.find(p => p.id === id));
+  const update = useStore(s => s.update);
+  const el = useRef<HTMLCanvasElement>(null);
+  const wrap = useRef<HTMLDivElement>(null);
+  const cv = useRef<Canvas | null>(null);
+  const hist = useRef<{ stack: string[]; i: number; busy: boolean }>({ stack: [], i: -1, busy: false });
+  const pagesRef = useRef<Page[]>([]);
+  const [pageIdx, setPageIdx] = useState(0);
+  const [, force] = useState(0);
+  const [sel, setSel] = useState<FabricObject | null>(null);
+  const [color, setColor] = useState('#5a3e2b');
+  const [draw, setDraw] = useState<'off' | 'pen' | 'highlighter' | 'eraser'>('off');
+  const [zoom, setZoom] = useState(0.6);
+  const [saved, setSaved] = useState('');
+  const idxRef = useRef(0); idxRef.current = pageIdx;
+  const rerender = () => force(n => n + 1);
+
+  const snapshot = () => (cv.current as any).toObject(PROPS);
+  const persist = useCallback(() => {
+    if (!cv.current || !project) return;
+    pagesRef.current[idxRef.current] = { ...pagesRef.current[idxRef.current], json: snapshot() };
+    update(project.id, { pages: pagesRef.current });
+    setSaved('Saved ' + new Date().toLocaleTimeString());
+  }, [project?.id]);
+
+  const pushHist = () => {
+    const h = hist.current; if (h.busy || !cv.current) return;
+    h.stack = h.stack.slice(0, h.i + 1); h.stack.push(JSON.stringify(snapshot())); h.i = h.stack.length - 1;
+  };
+  const restore = async (s: string) => {
+    const h = hist.current; h.busy = true;
+    await cv.current!.loadFromJSON(JSON.parse(s)); cv.current!.renderAll(); h.busy = false; rerender(); persist();
+  };
+  const undo = () => { const h = hist.current; if (h.i > 0) { h.i--; restore(h.stack[h.i]); } };
+  const redo = () => { const h = hist.current; if (h.i < h.stack.length - 1) { h.i++; restore(h.stack[h.i]); } };
+
+  // init canvas once
+  useEffect(() => {
+    if (!project || !el.current) return;
+    pagesRef.current = structuredClone(project.pages);
+    const c = new Canvas(el.current, { width: project.width, height: project.height, preserveObjectStacking: true });
+    cv.current = c;
+    let t: number;
+    const changed = () => { if (hist.current.busy) return; pushHist(); rerender(); clearTimeout(t); t = window.setTimeout(persist, 800); };
+    c.on('object:added', changed); c.on('object:modified', changed); c.on('object:removed', changed);
+    c.on('selection:created', () => setSel(c.getActiveObject() ?? null));
+    c.on('selection:updated', () => setSel(c.getActiveObject() ?? null));
+    c.on('selection:cleared', () => setSel(null));
+    loadPage(0, true);
+    const key = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement).tagName; if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const ao = c.getActiveObject() as any; if (ao?.isEditing) return;
+      if ((e.key === 'Delete' || e.key === 'Backspace') && ao) { e.preventDefault(); c.getActiveObjects().forEach(o => c.remove(o)); c.discardActiveObject(); c.requestRenderAll(); }
+      if ((e.metaKey || e.ctrlKey) && e.key === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+      if ((e.metaKey || e.ctrlKey) && e.key === 'y') { e.preventDefault(); redo(); }
+      if ((e.metaKey || e.ctrlKey) && e.key === 'd' && ao) { e.preventDefault(); duplicate(); }
+    };
+    window.addEventListener('keydown', key);
+    return () => { window.removeEventListener('keydown', key); clearTimeout(t); persist(); c.dispose(); };
+  }, [project?.id]);
+
+  useEffect(() => { const c = cv.current; if (c) { c.setDimensions({ width: project!.width * zoom, height: project!.height * zoom }); c.setZoom(zoom); c.calcOffset(); c.requestRenderAll(); } }, [zoom, project?.id]);
+
+  async function loadPage(i: number, first = false) {
+    const c = cv.current!, pg = pagesRef.current[i]; hist.current.busy = true;
+    c.clear();
+    if (pg.json) await c.loadFromJSON(pg.json);
+    else if (first && project!.calendar) buildCalendar(project!.calendar.year, project!.calendar.month, project!.width, project!.height).forEach(o => c.add(o));
+    c.backgroundColor = pg.bg; c.renderAll();
+    hist.current = { stack: [JSON.stringify(snapshot())], i: 0, busy: false };
+    setSel(null); rerender();
+  }
+  const switchPage = (i: number) => { persist(); setPageIdx(i); idxRef.current = i; loadPage(i); };
+  const addPage = () => { persist(); pagesRef.current.push({ id: uid(), json: null, bg: pagesRef.current[pageIdx].bg }); switchPage(pagesRef.current.length - 1); };
+  const dupPage = () => { persist(); pagesRef.current.splice(pageIdx + 1, 0, { ...structuredClone(pagesRef.current[pageIdx]), id: uid() }); switchPage(pageIdx + 1); };
+  const delPage = () => { if (pagesRef.current.length < 2) return; pagesRef.current.splice(pageIdx, 1); const n = Math.max(0, pageIdx - 1); setPageIdx(n); idxRef.current = n; loadPage(n); update(project!.id, { pages: pagesRef.current }); };
+  const movePage = (d: number) => { const j = pageIdx + d; const p = pagesRef.current; if (j < 0 || j >= p.length) return; persist(); [p[pageIdx], p[j]] = [p[j], p[pageIdx]]; setPageIdx(j); idxRef.current = j; rerender(); update(project!.id, { pages: p }); };
+
+  const place = (o: FabricObject) => { const c = cv.current!; o.set({ left: project!.width / 2, top: project!.height / 2, originX: 'center', originY: 'center' }); c.add(o); c.setActiveObject(o); c.requestRenderAll(); };
+  const addText = (txt = 'Your caption', extra: any = {}) => place(new Textbox(txt, { width: 360, fontFamily: 'Caveat', fontSize: 44, fill: color, textAlign: 'center', ...extra }));
+  const addShape = (k: string) => {
+    const base = { fill: color, stroke: '#ffffff', strokeWidth: 0 } as any;
+    const m: Record<string, () => FabricObject> = {
+      rect: () => new Rect({ width: 200, height: 140, rx: 8, ry: 8, ...base }),
+      circle: () => new Circle({ radius: 90, ...base }),
+      triangle: () => new Triangle({ width: 180, height: 160, ...base }),
+      heart: () => new Path(heart, { scaleX: 8, scaleY: 8, ...base }),
+      star: () => new Polygon(star(90), base),
+      arrow: () => new Path('M0 20 H80 V0 L120 30 L80 60 V40 H0 Z', { scaleX: 1.6, scaleY: 1.6, ...base }),
+      bubble: () => new Path('M10 0 H150 Q160 0 160 10 V70 Q160 80 150 80 H60 L30 105 L35 80 H10 Q0 80 0 70 V10 Q0 0 10 0 Z', { scaleX: 1.6, scaleY: 1.6, ...base }),
+      washi: () => new Rect({ width: 260, height: 44, fill: color + 'bb', angle: -6 }),
+    };
+    place(m[k]());
+  };
+  const readFile = (f: File) => new Promise<string>(r => { const fr = new FileReader(); fr.onload = () => r(fr.result as string); fr.readAsDataURL(f); });
+  const addImage = async (f: File, sticker = false) => {
+    let src = await readFile(f); if (sticker) src = await makeSticker(src);
+    const img = await FabricImage.fromURL(src);
+    img.scaleToWidth(Math.min(420, project!.width * 0.5));
+    if (!sticker) img.set({ shadow: undefined } as any);
+    place(img);
+  };
+  const emojiSticker = (e: string) => addText(e, { fontSize: 120, width: 140, fontFamily: 'serif' });
+
+  const act = (fn: (o: FabricObject) => void) => { const o = cv.current?.getActiveObject(); if (!o) return; fn(o); cv.current!.fire('object:modified', { target: o } as any); cv.current!.requestRenderAll(); rerender(); };
+  function duplicate() { const c = cv.current!, o = c.getActiveObject(); if (!o) return; o.clone().then((n: FabricObject) => { n.set({ left: (o.left ?? 0) + 30, top: (o.top ?? 0) + 30 }); c.add(n); c.setActiveObject(n); }); }
+  const crop = () => act(o => { const w = o.width!, h = o.height!; o.set({ clipPath: new Circle({ radius: Math.min(w, h) / 2, originX: 'center', originY: 'center' }) } as any); });
+
+  const setMode = (m: typeof draw) => {
+    const c = cv.current!; setDraw(m); c.isDrawingMode = m !== 'off';
+    if (m === 'off') return;
+    const b = new PencilBrush(c);
+    if (m === 'pen') { b.color = color; b.width = 4; }
+    if (m === 'highlighter') { b.color = color + '66'; b.width = 24; }
+    if (m === 'eraser') { b.color = pagesRef.current[pageIdx].bg; b.width = 30; }
+    c.freeDrawingBrush = b;
+  };
+  const setBg = (bg: string) => { const c = cv.current!; c.backgroundColor = bg; pagesRef.current[pageIdx].bg = bg; c.renderAll(); pushHist(); persist(); };
+
+  const dataUrl = (fmt: 'png' | 'jpeg') => { const c = cv.current!; c.discardActiveObject(); c.renderAll(); return c.toDataURL({ format: fmt, quality: 0.92, multiplier: 1 / zoom }); };
+  const download = (href: string, name: string) => { const a = document.createElement('a'); a.href = href; a.download = name; a.click(); };
+  const exportImg = (fmt: 'png' | 'jpeg') => download(dataUrl(fmt), `${project!.name}-p${pageIdx + 1}.${fmt === 'png' ? 'png' : 'jpg'}`);
+  const exportPdf = async (all: boolean) => {
+    persist(); const cur = pageIdx; const w = project!.width, h = project!.height;
+    const pdf = new jsPDF({ unit: 'px', format: [w, h], orientation: w > h ? 'l' : 'p', hotfixes: ['px_scaling'] });
+    const list = all ? pagesRef.current.map((_, i) => i) : [cur];
+    for (let n = 0; n < list.length; n++) {
+      if (all) { await loadPage(list[n]); }
+      if (n) pdf.addPage([w, h]);
+      pdf.addImage(dataUrl('jpeg'), 'JPEG', 0, 0, w, h);
+    }
+    if (all) await loadPage(cur);
+    pdf.save(`${project!.name}.pdf`);
+  };
+  const share = () => { persist(); const url = dataUrl('png'); const w = window.open(); w?.document.write(`<title>${project!.name}</title><body style="margin:0;background:#222;display:grid;place-items:center"><img src="${url}" style="max-width:100%">`); };
+
+  if (!project) return <div className="p-8">Project not found. <button className="btn" onClick={() => nav('/')}>Back</button></div>;
+  const objs = cv.current ? [...cv.current.getObjects()].reverse() : [];
+  const T = sel as any;
+
+  return (
+    <div className="h-screen flex flex-col">
+      <div className="flex items-center gap-2 px-4 py-2 border-b border-latte bg-paper/50 text-sm flex-wrap">
+        <button className="btn" onClick={() => { persist(); nav('/'); }}>← Home</button>
+        <input className="btn w-48 font-display" value={project.name} onChange={e => update(project.id, { name: e.target.value })} />
+        <button className="btn" onClick={undo}>Undo</button><button className="btn" onClick={redo}>Redo</button>
+        <label className="flex items-center gap-1 ml-2">Zoom <input type="range" min={0.2} max={1} step={0.05} value={zoom} onChange={e => setZoom(+e.target.value)} /></label>
+        <span className="opacity-60 text-xs ml-2">{saved}</span>
+        <div className="ml-auto flex gap-1">
+          <button className="btn" onClick={() => exportImg('png')}>PNG</button><button className="btn" onClick={() => exportImg('jpeg')}>JPG</button>
+          <button className="btn" onClick={() => exportPdf(false)}>PDF page</button><button className="btn" onClick={() => exportPdf(true)}>PDF album</button>
+          <button className="btn-primary" onClick={share}>Preview / share</button>
+        </div>
+      </div>
+
+      <div className="flex flex-1 min-h-0">
+        <aside className="w-64 border-r border-latte p-3 overflow-y-auto space-y-4 text-sm bg-cream">
+          <Sec title="Add">
+            <label className="btn cursor-pointer text-center">Photo<input hidden type="file" accept="image/*" multiple onChange={e => Array.from(e.target.files || []).forEach(f => addImage(f))} /></label>
+            <label className="btn cursor-pointer text-center">Photo → Sticker<input hidden type="file" accept="image/*" onChange={e => e.target.files?.[0] && addImage(e.target.files[0], true)} /></label>
+            <button className="btn" onClick={() => addText()}>Text</button>
+            <button className="btn" onClick={() => addText(new Date().toLocaleDateString(undefined, { dateStyle: 'long' }), { fontFamily: 'Special Elite', fontSize: 32 })}>Date</button>
+          </Sec>
+          <Sec title="Colour"><div className="flex flex-wrap gap-1 col-span-2">
+            {COLORS.map(c => <button key={c} onClick={() => { setColor(c); act(o => o.set(o.type === 'textbox' ? { fill: c } : { fill: c })); }} className="w-6 h-6 rounded-full border border-latte" style={{ background: c, outline: color === c ? '2px solid #5a3e2b' : '' }} />)}
+            <input type="color" value={color} onChange={e => setColor(e.target.value)} className="w-6 h-6" /></div></Sec>
+          <Sec title="Shapes">{['rect', 'circle', 'triangle', 'heart', 'star', 'arrow', 'bubble', 'washi'].map(s => <button key={s} className="btn capitalize" onClick={() => addShape(s)}>{s === 'washi' ? 'washi tape' : s}</button>)}</Sec>
+          <Sec title="Draw">{(['off', 'pen', 'highlighter', 'eraser'] as const).map(m => <button key={m} className={`btn capitalize ${draw === m ? '!bg-cocoa !text-cream' : ''}`} onClick={() => setMode(m)}>{m === 'off' ? 'Select' : m}</button>)}</Sec>
+          <Sec title="Stickers"><div className="grid grid-cols-4 gap-1 col-span-2">{STICKERS.map(s => <button key={s} className="btn !p-1 text-xl" onClick={() => emojiSticker(s)}>{s}</button>)}</div></Sec>
+          <Sec title="Background"><div className="flex flex-wrap gap-1 col-span-2">{BGS.map(b => <button key={b} onClick={() => setBg(b)} className="w-7 h-7 rounded border border-latte" style={{ background: b }} />)}</div>
+            <button className="btn col-span-2" onClick={() => { const c = cv.current!; c.backgroundColor = ''; setBg('#fffdf7'); }}>Plain paper</button></Sec>
+        </aside>
+
+        <main ref={wrap} className="flex-1 overflow-auto bg-latte/40 p-8 flex">
+          <div className="m-auto shadow-xl"><canvas ref={el} /></div>
+        </main>
+
+        <aside className="w-64 border-l border-latte p-3 overflow-y-auto text-sm bg-cream space-y-4">
+          {sel && <Sec title="Selected">
+            <label className="col-span-2 flex items-center gap-2">Opacity <input className="flex-1" type="range" min={0.1} max={1} step={0.05} value={T.opacity ?? 1} onChange={e => act(o => o.set({ opacity: +e.target.value }))} /></label>
+            <button className="btn" onClick={() => act(o => o.rotate(((o.angle ?? 0) + 15) % 360))}>Rotate 15°</button>
+            <button className="btn" onClick={duplicate}>Duplicate</button>
+            <button className="btn" onClick={() => act(o => cv.current!.bringObjectToFront(o))}>To front</button>
+            <button className="btn" onClick={() => act(o => cv.current!.sendObjectToBack(o))}>To back</button>
+            <button className="btn" onClick={() => act(o => o.set({ shadow: o.shadow ? null : { color: 'rgba(0,0,0,.3)', blur: 14, offsetX: 4, offsetY: 6 } } as any))}>Shadow</button>
+            <button className="btn" onClick={() => act(o => o.set({ stroke: o.stroke ? null : '#fff', strokeWidth: o.stroke ? 0 : 12 } as any))}>Border</button>
+            {T.type === 'image' && <button className="btn" onClick={crop}>Round crop</button>}
+            {T.type === 'textbox' && <>
+              <select className="btn col-span-2" value={T.fontFamily} onChange={e => act(o => o.set({ fontFamily: e.target.value } as any))}>{FONTS.map(f => <option key={f}>{f}</option>)}</select>
+              <label className="col-span-2 flex items-center gap-2">Size <input className="flex-1" type="range" min={12} max={200} value={T.fontSize} onChange={e => act(o => o.set({ fontSize: +e.target.value } as any))} /></label>
+              <button className="btn" onClick={() => act(o => o.set({ fontWeight: T.fontWeight === 'bold' ? 'normal' : 'bold' } as any))}>Bold</button>
+              <button className="btn" onClick={() => act(o => o.set({ fontStyle: T.fontStyle === 'italic' ? 'normal' : 'italic' } as any))}>Italic</button>
+              {(['left', 'center', 'right'] as const).map(a => <button key={a} className="btn" onClick={() => act(o => o.set({ textAlign: a } as any))}>{a}</button>)}
+              <label className="col-span-2 flex items-center gap-2">Spacing <input className="flex-1" type="range" min={0} max={600} value={T.charSpacing ?? 0} onChange={e => act(o => o.set({ charSpacing: +e.target.value } as any))} /></label>
+            </>}
+            <button className="btn col-span-2" onClick={() => { const c = cv.current!; c.getActiveObjects().forEach(o => c.remove(o)); c.discardActiveObject(); }}>Delete</button>
+          </Sec>}
+
+          <Sec title="Layers">
+            <div className="col-span-2 space-y-1">
+              {objs.map((o, i) => (
+                <div key={i} className={`flex items-center gap-1 rounded px-1 ${o === sel ? 'bg-paper' : ''}`}>
+                  <button className="flex-1 text-left truncate" onClick={() => { if (o.selectable !== false) { cv.current!.setActiveObject(o); cv.current!.requestRenderAll(); } }}>
+                    {(o as any).name || (o as any).text?.slice(0, 18) || o.type}</button>
+                  <button title="Rename" onClick={() => { const n = prompt('Layer name', (o as any).name || ''); if (n) { o.set({ name: n } as any); pushHist(); rerender(); } }}>✎</button>
+                  <button title="Hide" onClick={() => { o.set({ visible: !o.visible }); cv.current!.requestRenderAll(); rerender(); }}>{o.visible ? '👁' : '—'}</button>
+                  <button title="Lock" onClick={() => { const l = o.selectable !== false; o.set({ selectable: !l, evented: !l } as any); cv.current!.discardActiveObject(); cv.current!.requestRenderAll(); rerender(); }}>{o.selectable === false ? '🔒' : '🔓'}</button>
+                  <button title="Up" onClick={() => { cv.current!.bringObjectForward(o); rerender(); }}>↑</button>
+                  <button title="Down" onClick={() => { cv.current!.sendObjectBackwards(o); rerender(); }}>↓</button>
+                  <button title="Delete" onClick={() => { cv.current!.remove(o); }}>✕</button>
+                </div>))}
+            </div>
+          </Sec>
+        </aside>
+      </div>
+
+      <footer className="border-t border-latte bg-paper/50 px-4 py-2 flex items-center gap-2 text-sm overflow-x-auto">
+        {pagesRef.current.map((p, i) => <button key={p.id} onClick={() => switchPage(i)} className={`btn ${i === pageIdx ? '!bg-cocoa !text-cream' : ''}`}>Page {i + 1}</button>)}
+        <button className="btn" onClick={addPage}>+ Add</button><button className="btn" onClick={dupPage}>Duplicate</button>
+        <button className="btn" onClick={() => movePage(-1)}>← Move</button><button className="btn" onClick={() => movePage(1)}>Move →</button>
+        <button className="btn" onClick={delPage}>Delete page</button>
+      </footer>
+    </div>
+  );
+}
+
+function Sec({ title, children }: { title: string; children: React.ReactNode }) {
+  return <section><h3 className="font-display text-base mb-2">{title}</h3><div className="grid grid-cols-2 gap-1.5">{children}</div></section>;
+}
