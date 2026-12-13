@@ -9,6 +9,7 @@ const TEMPLATES = [
   { kind: 'journal', name: 'Daily journal', w: 900, h: 1200, emoji: '✎' },
   { kind: 'travel', name: 'Travel diary', w: 1200, h: 900, emoji: '✈' },
   { kind: 'collage', name: 'Photo collage', w: 1000, h: 1000, emoji: '❖' },
+  { kind: 'story', name: 'Story (9:16)', w: 1080, h: 1920, emoji: '📱' },
   { kind: 'mood', name: 'Mood board', w: 1200, h: 800, emoji: '☁' },
 ];
 
@@ -18,6 +19,7 @@ export default function Dashboard() {
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth());
+  const [storySize, setStorySize] = useState(false);
   const [theme, setTheme] = useState('cocoa');
   const [paper, setPaper] = useState('#faf7f0');
   const [ink, setInk] = useState('#4a4036');
@@ -26,7 +28,7 @@ export default function Dashboard() {
   const start = (t: typeof TEMPLATES[number]) => {
     const p = create({
       name: t.kind === 'calendar' ? `${MONTHS[month]} ${year}` : t.name,
-      kind: t.kind, width: t.w, height: t.h,
+      kind: t.kind, width: t.kind === 'calendar' && storySize ? 1080 : t.w, height: t.kind === 'calendar' && storySize ? 1920 : t.h,
       calendar: t.kind === 'calendar' ? { year, month, theme, paper, ink } : undefined,
       pages: [{ id: crypto.randomUUID(), json: null, bg: t.kind === 'calendar' ? themeFor({ theme, paper, ink }).bg : t.kind === 'journal' ? '#f6efe0' : '#f3e9d6' }],
     });
@@ -53,12 +55,13 @@ export default function Dashboard() {
           <span className="font-hand text-xl">calendar for</span>
           <select className="btn" value={month} onChange={e => setMonth(+e.target.value)}>{MONTHS.map((m, i) => <option key={m} value={i}>{m}</option>)}</select>
           <input className="btn w-20" type="number" value={year} onChange={e => setYear(+e.target.value)} />
+          <label className="flex items-center gap-1 ml-2 text-xs"><input type="checkbox" checked={storySize} onChange={e => setStorySize(e.target.checked)} />Story size (9:16)</label>
           <div className="flex gap-1 ml-2">{Object.entries(THEMES).map(([k, t]) => <button key={k} title={t.name} onClick={() => setTheme(k)} className="w-6 h-6 rounded-full border-2" style={{ background: t.bg, borderColor: theme === k ? t.text : 'transparent', boxShadow: '0 0 0 1px #c9b48f' }} />)}
             <button title="Custom colours" onClick={() => setTheme('custom')} className="w-6 h-6 rounded-full border-2" style={{ background: `conic-gradient(red,yellow,lime,cyan,blue,magenta,red)`, borderColor: theme === 'custom' ? '#5a3e2b' : 'transparent', boxShadow: '0 0 0 1px #c9b48f' }} /></div>
           {theme === 'custom' && <div className="flex items-center gap-1 text-xs">paper <input type="color" value={paper} onChange={e => setPaper(e.target.value)} /> ink <input type="color" value={ink} onChange={e => setInk(e.target.value)} /></div>}
         </div>
       </div>
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-14">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-4 mb-14">
         {TEMPLATES.map((t, i) => (
           <button key={t.kind} onClick={() => start(t)} className={`card group relative p-5 pt-8 text-left hover:-translate-y-1 transition ${t.kind === 'calendar' ? 'ring-2 ring-blush/70' : ''}`}>
             <i className="tape" style={{ top: -8, left: 18, transform: `rotate(${i % 2 ? 5 : -6}deg)` }} />

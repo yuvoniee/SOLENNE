@@ -198,11 +198,14 @@ export default function Editor() {
     const paper = pagesRef.current[idxRef.current].bg;
     if (bg === 'blur') { g.filter = 'blur(40px) brightness(.95)'; const s = Math.max(W / img.width, H / img.height) * 1.15; g.drawImage(img, (W - img.width * s) / 2, (H - img.height * s) / 2, img.width * s, img.height * s); g.filter = 'none'; }
     else { g.fillStyle = bg === 'dark' ? '#241b15' : paper; g.fillRect(0, 0, W, H); }
+    if (Math.abs(img.width / img.height - 9 / 16) < 0.01) { g.drawImage(img, 0, 0, W, H); }   // already Story-shaped: no scaling, no padding
+    else {
     // Instagram covers ~250px top and bottom with its UI; keep the page inside the safe area
     const padX = safe ? 60 : 0, padT = safe ? 220 : 0, padB = safe ? 260 : 0;
     const s = Math.min((W - padX * 2) / img.width, (H - padT - padB) / img.height);
     const w = img.width * s, h = img.height * s, x = (W - w) / 2, y = padT + (H - padT - padB - h) / 2;
     g.shadowColor = 'rgba(0,0,0,.28)'; g.shadowBlur = 40; g.shadowOffsetY = 12; g.drawImage(img, x, y, w, h);
+    }
     const blob: Blob = await new Promise(r => c.toBlob(b => r(b!), 'image/png'));
     setStory(old => { if (old) URL.revokeObjectURL(old.url); return { url: URL.createObjectURL(blob), blob }; });
   };
