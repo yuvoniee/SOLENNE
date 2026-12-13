@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: solenne-api
+    runtime: node
+    rootDir: server
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JWT_SECRET
+        generateValue: true
+      - key: MONGODB_URI
+        sync: false
+      - key: CLOUDINARY_URL
+        sync: false
+      - key: CLIENT_ORIGIN
+        sync: false   # your Vercel URL, e.g. https://solenne.vercel.app
+      - key: PUBLIC_URL
+        sync: false   # this service's URL, e.g. https://solenne-api.onrender.com

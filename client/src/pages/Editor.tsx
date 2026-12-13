@@ -4,6 +4,7 @@ import { Canvas, FabricImage, Textbox, Rect, Circle, Triangle, Polygon, Path, Pe
 import { jsPDF } from 'jspdf';
 import { uid, useStore, writeBackup, type Page } from '../store';
 import { api, dataUrlToBlob, uploadImage } from '../lib/api';
+import { buildTemplate } from '../lib/templates';
 import { buildCalendar, themeFor, deriveTheme, recolorCalendar, layoutGrid, gridGeometry, edges, DEFAULT_COLS, DEFAULT_ROWS } from '../lib/calendar';
 import { makeSticker } from '../lib/sticker';
 import { STICKER_PACK, svgUrl } from '../lib/stickers';
@@ -102,6 +103,7 @@ function EditorInner() {
     c.clear();
     if (pg.json) await c.loadFromJSON(pg.json);
     else if (first && project!.calendar) buildCalendar(project!.calendar.year, project!.calendar.month, project!.width, project!.height, themeFor(project!.calendar), project!.calendar.colW, project!.calendar.rowH).forEach(o => c.add(o));
+    else if (first && !pg.json) buildTemplate(project!.kind, project!.width, project!.height).forEach(o => c.add(o));
     c.backgroundColor = pg.bg; c.renderAll();
     hist.current = { stack: [JSON.stringify(snapshot())], i: 0, busy: false };
     setSel(null); rerender();
