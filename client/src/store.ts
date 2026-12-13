@@ -5,7 +5,7 @@ export interface Project {
   id: string; name: string; kind: string; width: number; height: number;
   pages: Page[]; favorite: boolean; archived: boolean; updatedAt: number;
   thumb?: string;
-  calendar?: { year: number; month: number };
+  calendar?: { year: number; month: number; theme?: string };
 }
 const KEY = 'solenne.projects.v1';
 export const uid = () => Math.random().toString(36).slice(2, 10);

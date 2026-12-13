@@ -5,6 +5,7 @@ import { jsPDF } from 'jspdf';
 import { uid, useStore, type Page } from '../store';
 import { buildCalendar } from '../lib/calendar';
 import { makeSticker } from '../lib/sticker';
+import { STICKER_PACK, svgUrl } from '../lib/stickers';
 
 const BGS = ['#f3e9d6', '#d9c5a0', '#fffdf7', '#f7d9d9', '#dce8d5', '#d8e3f0', '#2b2118'];
 const FONTS = ['Inter', 'Special Elite', 'Caveat', 'Playfair Display', 'serif', 'monospace'];
@@ -89,7 +90,7 @@ export default function Editor() {
     const c = cv.current!, pg = pagesRef.current[i]; hist.current.busy = true;
     c.clear();
     if (pg.json) await c.loadFromJSON(pg.json);
-    else if (first && project!.calendar) buildCalendar(project!.calendar.year, project!.calendar.month, project!.width, project!.height).forEach(o => c.add(o));
+    else if (first && project!.calendar) buildCalendar(project!.calendar.year, project!.calendar.month, project!.width, project!.height, project!.calendar.theme).forEach(o => c.add(o));
     c.backgroundColor = pg.bg; c.renderAll();
     hist.current = { stack: [JSON.stringify(snapshot())], i: 0, busy: false };
     setSel(null); rerender();
@@ -123,6 +124,10 @@ export default function Editor() {
     img.scaleToWidth(Math.min(420, project!.width * 0.5));
     if (!sticker) img.set({ shadow: undefined } as any);
     place(img);
+  };
+  const addPackSticker = async (svg: string) => {
+    const img = await FabricImage.fromURL(await makeSticker(svgUrl(svg), 8));
+    img.scaleToWidth(220); place(img);
   };
   const emojiSticker = (e: string) => addText(e, { fontSize: 120, width: 140, fontFamily: 'serif' });
 
@@ -190,7 +195,8 @@ export default function Editor() {
             <input type="color" value={color} onChange={e => setColor(e.target.value)} className="w-6 h-6" /></div></Sec>
           <Sec title="Shapes">{['rect', 'circle', 'triangle', 'heart', 'star', 'arrow', 'bubble', 'washi'].map(s => <button key={s} className="btn capitalize" onClick={() => addShape(s)}>{s === 'washi' ? 'washi tape' : s}</button>)}</Sec>
           <Sec title="Draw">{(['off', 'pen', 'highlighter', 'eraser'] as const).map(m => <button key={m} className={`btn capitalize ${draw === m ? '!bg-cocoa !text-cream' : ''}`} onClick={() => setMode(m)}>{m === 'off' ? 'Select' : m}</button>)}</Sec>
-          <Sec title="Stickers"><div className="grid grid-cols-4 gap-1 col-span-2">{STICKERS.map(s => <button key={s} className="btn !p-1 text-xl" onClick={() => emojiSticker(s)}>{s}</button>)}</div></Sec>
+          <Sec title="Stickers"><div className="grid grid-cols-4 gap-1 col-span-2">{STICKER_PACK.map(s => <button key={s.name} title={s.name} className="btn !p-1 h-12 flex items-center justify-center" onClick={() => addPackSticker(s.svg)}><img src={svgUrl(s.svg)} className="h-9 w-9" /></button>)}</div>
+            <div className="grid grid-cols-6 gap-1 col-span-2 mt-1">{STICKERS.map(s => <button key={s} className="btn !p-0.5 text-base" onClick={() => emojiSticker(s)}>{s}</button>)}</div></Sec>
           <Sec title="Background"><div className="flex flex-wrap gap-1 col-span-2">{BGS.map(b => <button key={b} onClick={() => setBg(b)} className="w-7 h-7 rounded border border-latte" style={{ background: b }} />)}</div>
             <button className="btn col-span-2" onClick={() => { const c = cv.current!; c.backgroundColor = ''; setBg('#fffdf7'); }}>Plain paper</button></Sec>
         </aside>
