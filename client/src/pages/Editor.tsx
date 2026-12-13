@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { Canvas, FabricImage, Textbox, Rect, Circle, Triangle, Polygon, Path, PencilBrush, type FabricObject } from 'fabric';
 import { jsPDF } from 'jspdf';
 import { uid, useStore, type Page } from '../store';
-import { buildCalendar } from '../lib/calendar';
+import { buildCalendar, themeFor, deriveTheme, recolorCalendar } from '../lib/calendar';
 import { makeSticker } from '../lib/sticker';
 import { STICKER_PACK, svgUrl } from '../lib/stickers';
 
@@ -90,7 +90,7 @@ export default function Editor() {
     const c = cv.current!, pg = pagesRef.current[i]; hist.current.busy = true;
     c.clear();
     if (pg.json) await c.loadFromJSON(pg.json);
-    else if (first && project!.calendar) buildCalendar(project!.calendar.year, project!.calendar.month, project!.width, project!.height, project!.calendar.theme).forEach(o => c.add(o));
+    else if (first && project!.calendar) buildCalendar(project!.calendar.year, project!.calendar.month, project!.width, project!.height, themeFor(project!.calendar)).forEach(o => c.add(o));
     c.backgroundColor = pg.bg; c.renderAll();
     hist.current = { stack: [JSON.stringify(snapshot())], i: 0, busy: false };
     setSel(null); rerender();
@@ -144,6 +144,11 @@ export default function Editor() {
     if (m === 'eraser') { b.color = pagesRef.current[pageIdx].bg; b.width = 30; }
     c.freeDrawingBrush = b;
   };
+  const recolor = (paper: string, ink: string) => {
+    const c = cv.current!; recolorCalendar(c.getObjects(), deriveTheme(paper, ink));
+    c.backgroundColor = paper; pagesRef.current[pageIdx].bg = paper; c.requestRenderAll();
+    update(project!.id, { calendar: { ...project!.calendar!, theme: 'custom', paper, ink } }); rerender();
+  };
   const setBg = (bg: string) => { const c = cv.current!; c.backgroundColor = bg; pagesRef.current[pageIdx].bg = bg; c.renderAll(); pushHist(); persist(); };
 
   const dataUrl = (fmt: 'png' | 'jpeg') => { const c = cv.current!; c.discardActiveObject(); c.renderAll(); return c.toDataURL({ format: fmt, quality: 0.92, multiplier: 1 / zoom }); };
@@ -184,6 +189,11 @@ export default function Editor() {
 
       <div className="flex flex-1 min-h-0">
         <aside className="w-64 border-r border-latte/40 p-3 overflow-y-auto space-y-3 text-sm bg-cream/60">
+          {project.calendar && <Sec title="Calendar colours">
+            <label className="flex items-center gap-2">Paper <input type="color" value={project.calendar.paper ?? '#faf7f0'} onChange={e => recolor(e.target.value, project.calendar!.ink ?? '#4a4036')} /></label>
+            <label className="flex items-center gap-2">Ink <input type="color" value={project.calendar.ink ?? '#4a4036'} onChange={e => recolor(project.calendar!.paper ?? '#faf7f0', e.target.value)} /></label>
+            <button className="btn col-span-2" onClick={() => { cv.current && pushHist(); persist(); }}>Apply</button>
+          </Sec>}
           <Sec title="Add">
             <label className="btn cursor-pointer text-center">Photo<input hidden type="file" accept="image/*" multiple onChange={e => Array.from(e.target.files || []).forEach(f => addImage(f))} /></label>
             <label className="btn cursor-pointer text-center">Photo → Sticker<input hidden type="file" accept="image/*" onChange={e => e.target.files?.[0] && addImage(e.target.files[0], true)} /></label>

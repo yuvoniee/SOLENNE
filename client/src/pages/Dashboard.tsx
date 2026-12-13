@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useStore } from '../store';
-import { MONTHS, THEMES } from '../lib/calendar';
+import { MONTHS, THEMES, themeFor } from '../lib/calendar';
 
 const TEMPLATES = [
   { kind: 'blank', name: 'Blank canvas', w: 900, h: 1200, emoji: '▢' },
@@ -19,14 +19,16 @@ export default function Dashboard() {
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth());
   const [theme, setTheme] = useState('cocoa');
+  const [paper, setPaper] = useState('#faf7f0');
+  const [ink, setInk] = useState('#4a4036');
   const [tab, setTab] = useState<'all' | 'fav' | 'archived'>('all');
 
   const start = (t: typeof TEMPLATES[number]) => {
     const p = create({
       name: t.kind === 'calendar' ? `${MONTHS[month]} ${year}` : t.name,
       kind: t.kind, width: t.w, height: t.h,
-      calendar: t.kind === 'calendar' ? { year, month, theme } : undefined,
-      pages: [{ id: crypto.randomUUID(), json: null, bg: t.kind === 'calendar' ? THEMES[theme].bg : t.kind === 'journal' ? '#f6efe0' : '#f3e9d6' }],
+      calendar: t.kind === 'calendar' ? { year, month, theme, paper, ink } : undefined,
+      pages: [{ id: crypto.randomUUID(), json: null, bg: t.kind === 'calendar' ? themeFor({ theme, paper, ink }).bg : t.kind === 'journal' ? '#f6efe0' : '#f3e9d6' }],
     });
     nav(`/editor/${p.id}`);
   };
@@ -51,7 +53,9 @@ export default function Dashboard() {
           <span className="font-hand text-xl">calendar for</span>
           <select className="btn" value={month} onChange={e => setMonth(+e.target.value)}>{MONTHS.map((m, i) => <option key={m} value={i}>{m}</option>)}</select>
           <input className="btn w-20" type="number" value={year} onChange={e => setYear(+e.target.value)} />
-          <div className="flex gap-1 ml-2">{Object.entries(THEMES).map(([k, t]) => <button key={k} title={t.name} onClick={() => setTheme(k)} className="w-6 h-6 rounded-full border-2" style={{ background: t.bg, borderColor: theme === k ? t.text : 'transparent', boxShadow: '0 0 0 1px #c9b48f' }} />)}</div>
+          <div className="flex gap-1 ml-2">{Object.entries(THEMES).map(([k, t]) => <button key={k} title={t.name} onClick={() => setTheme(k)} className="w-6 h-6 rounded-full border-2" style={{ background: t.bg, borderColor: theme === k ? t.text : 'transparent', boxShadow: '0 0 0 1px #c9b48f' }} />)}
+            <button title="Custom colours" onClick={() => setTheme('custom')} className="w-6 h-6 rounded-full border-2" style={{ background: `conic-gradient(red,yellow,lime,cyan,blue,magenta,red)`, borderColor: theme === 'custom' ? '#5a3e2b' : 'transparent', boxShadow: '0 0 0 1px #c9b48f' }} /></div>
+          {theme === 'custom' && <div className="flex items-center gap-1 text-xs">paper <input type="color" value={paper} onChange={e => setPaper(e.target.value)} /> ink <input type="color" value={ink} onChange={e => setInk(e.target.value)} /></div>}
         </div>
       </div>
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-14">
